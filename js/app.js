@@ -320,6 +320,8 @@ function subscribeFamily(familyId) {
     .onSnapshot(doc => {
       if (doc.exists) {
         state.family = { id: doc.id, ...doc.data() };
+        upsertFamilyInList(doc.id, state.family.name);   // v44 Multikalender
+        ensurePushSubscriptionForFamily();               // v44: Push auch in diesem Kalender
         if (!state.personFilterTouched && state.family.uidToMember && state.uid) {
           const myId = state.family.uidToMember[state.uid];
           if (myId) state.personFilter = myId;
@@ -334,8 +336,7 @@ function subscribeFamily(familyId) {
         // Idee 1: UID-Person-Onboarding triggern, falls noch nicht zugeordnet
         maybeShowWhoAmI();
       } else {
-        localStorage.removeItem('familyId');
-        location.reload();
+        leaveCurrentFamilyAndReload();   // v44: zum nächsten bekannten Kalender statt Setup
       }
     }, err => {
       // Phase 2: Wenn die UID aus allowedUids entfernt wurde, kommt hier ein
@@ -451,13 +452,13 @@ async function dbRemovePushSubscription(uid) {
 // App-Reopen einen Firestore-Write auslöst.
 async function recordLastSeen() {
   if (!state.uid || !state.familyId) return;
-  const last = parseInt(localStorage.getItem('lastSeenWrittenAt') || '0', 10);
+  const last = parseInt(localStorage.getItem('lastSeenWrittenAt_' + state.familyId) || '0', 10);
   if (Date.now() - last < 5 * 60 * 1000) return;
   try {
     await commitWrite(dbUpdateFamily({
       [`lastSeen.${state.uid}`]: firebase.firestore.FieldValue.serverTimestamp()
     }));
-    localStorage.setItem('lastSeenWrittenAt', String(Date.now()));
+    localStorage.setItem('lastSeenWrittenAt_' + state.familyId, String(Date.now()));
   } catch (e) {
     console.warn('lastSeen write failed', e);
   }
@@ -825,8 +826,16 @@ function clearPinLockout() {
   localStorage.removeItem('pin_locked_until');
 }
 
+// v44 Multikalender: PIN-Freigabe gilt pro Kalender (Key mit familyId).
+// Fallback auf den alten globalen Key, damit nach dem Update niemand sofort neu eingeben muss.
+function pinKey(fid) {
+  return 'pin_verified_at_' + (fid || state.family?.id || state.familyId || '');
+}
+function markPinVerified(fid) {
+  localStorage.setItem(pinKey(fid), String(Date.now()));
+}
 function isPinExpired() {
-  const ts = localStorage.getItem('pin_verified_at');
+  const ts = localStorage.getItem(pinKey()) || localStorage.getItem('pin_verified_at');
   return !ts || (Date.now() - parseInt(ts)) > 86400000;
 }
 
@@ -888,7 +897,7 @@ async function confirmPin() {
     }
   }
   clearPinLockout();
-  localStorage.setItem('pin_verified_at', String(Date.now()));
+  markPinVerified();
   hideEl('screen-pin');
   const cb = pinCallback; pinCallback = null;
   if (cb) cb();
@@ -978,6 +987,7 @@ async function savePinManage() {
   if (pinManageMode === 'remove') {
     try {
       await dbUpdateFamily({ pinHash: null });
+      localStorage.removeItem(pinKey());
       localStorage.removeItem('pin_verified_at');
       closeSheet('sheet-pin-manage');
       renderPinSettings();
@@ -991,7 +1001,7 @@ async function savePinManage() {
   try {
     const newHash = await hashPin(newVal);
     await dbUpdateFamily({ pinHash: newHash });
-    localStorage.setItem('pin_verified_at', String(Date.now()));
+    markPinVerified();
     closeSheet('sheet-pin-manage');
     renderPinSettings();
   } catch(e) { showError('pin-manage-error', 'Fehler: ' + e.message); }
@@ -1578,7 +1588,7 @@ function renderTodoCard(ev, showDate = true) {
 
   return `<div class="event-card${ev.completed ? ' completed' : ''}">
     <div class="todo-check-wrap">
-      <div class="todo-check${ev.completed ? ' done' : ''}" onclick="App.toggleTodo('${ev.id}',event)"></div>
+      <div class="todo-check${ev.completed ? ' done' : ''}" onclick="App.toggleTodo('${ev.id}',event,'${ev.date||''}')"></div>
     </div>
     <div class="event-card-body" onclick="App.openEventDetail('${ev.id}','${ev.date||today()}')">
       <div class="event-card-title">${titleHtml}</div>
@@ -1657,6 +1667,7 @@ function renderSettings() {
   if (pairingEl) pairingEl.textContent = displayCode;
 
   setHTML('family-name-display', state.family.name || '');
+  renderCalendarsSettings();   // v44 Multikalender
 
   // Members — Pt 19: show photo
   const members = state.family.members || [];
@@ -2587,6 +2598,11 @@ function openEventDetail(id, dateStr) {
     </div>`;
   }
 
+  // v44 Multikalender: in anderen Kalender kopieren (nicht bei fremd-privaten Einträgen)
+  if (!isPrivateForOthers(ev) && getFamilyList().some(f => f.id !== state.familyId)) {
+    html += `<button class="btn-add-dashed" style="margin-top:14px" onclick="App.openCopyEvent()">⧉ In anderen Kalender kopieren</button>`;
+  }
+
   // Erstell-Vermerk + Hinweis auf fehlende Änderungsrechte, ganz unten
   const createdLine = formatCreatedLine(ev);
   const lockedLine = (!editable && canEditEvent(ev)) ? 'Nur zugeordnete Personen können diesen Termin ändern oder löschen.' : '';
@@ -2704,7 +2720,33 @@ async function applyRecurringAction(scope) {
 }
 
 // Idee 3: Recurring-Todo erledigen — Original wandert, erledigte Instanz als Standalone-Doc.
-async function advanceRecurringTodo(ev) {
+// v44: instanceDate = Datum der angeklickten Instanz (z.B. aus der Tagesansicht).
+// Liegt es NACH dem aktuellen Kettendatum (ältere Instanzen noch offen), wird nur genau
+// diese Instanz erledigt (Standalone-Doc + Ausnahme in der Kette) — vorher wurde
+// fälschlich die älteste offene Instanz erledigt und die angeklickte blieb stehen.
+async function advanceRecurringTodo(ev, instanceDate) {
+  const evRef = db.collection('families').doc(state.familyId).collection('events').doc(ev.id);
+  const completedBase = (date) => {
+    const { id: _id, ...rest } = ev;
+    const d = { ...rest, date, recurring: { type: 'none' }, completed: true,
+                completedAt: firebase.firestore.FieldValue.serverTimestamp() };
+    delete d.assignNotifyPending;
+    delete d.assignNotify;
+    if (ev.endDate) {
+      const diff = Math.round((parseDate(ev.endDate) - parseDate(ev.date)) / 86400000);
+      d.endDate = fmt(addDays(parseDate(date), diff));
+    }
+    return d;
+  };
+
+  if (instanceDate && instanceDate > ev.date) {
+    await commitWrite(dbSaveEvent(completedBase(instanceDate)));
+    await commitWrite(evRef.update({
+      'recurring.exceptions': firebase.firestore.FieldValue.arrayUnion(instanceDate),
+    }));
+    return;
+  }
+
   const nextDate = nextRecurringDate(ev);
 
   if (!nextDate) {
@@ -2739,13 +2781,17 @@ async function advanceRecurringTodo(ev) {
     const diffDays = Math.round((oldEnd - oldStart) / 86400000);
     update.endDate = fmt(addDays(parseDate(nextDate), diffDays));
   }
+  // v44: übersprungene Ausnahmen (bereits einzeln erledigte Instanzen) zwischen altem und
+  // neuem Datum aus der Kette entfernen und bei count mitzählen.
+  const exc = (ev.recurring && ev.recurring.exceptions) || [];
+  const skipped = exc.filter(d => d > ev.date && d < nextDate);
+  if (exc.length) update['recurring.exceptions'] = exc.filter(d => d >= nextDate);
   if (ev.recurring && ev.recurring.count != null) {
-    update['recurring.count'] = Math.max(0, ev.recurring.count - 1);
+    update['recurring.count'] = Math.max(0, ev.recurring.count - 1 - skipped.length);
   }
 
   await commitWrite(dbSaveEvent(completedDoc));
-  await commitWrite(db.collection('families').doc(state.familyId).collection('events')
-    .doc(ev.id).update(update));
+  await commitWrite(evRef.update(update));
 }
 
 // #1: Optische Belohnung beim Erledigen — Häkchen-Pop + grüne Welle, als transientes
@@ -2762,7 +2808,7 @@ function celebrateTodo(el) {
   setTimeout(() => burst.remove(), 800);
 }
 
-async function toggleTodo(id, e) {
+async function toggleTodo(id, e, instanceDate) {
   if (e) e.stopPropagation();
   const ev = state.events.find(e2 => e2.id === id);
   if (!ev) return;
@@ -2775,7 +2821,7 @@ async function toggleTodo(id, e) {
   const isRecurringActive = ev.type === 'todo' && !ev.completed
     && ev.recurring && ev.recurring.type !== 'none';
   if (isRecurringActive) {
-    return advanceRecurringTodo(ev);
+    return advanceRecurringTodo(ev, instanceDate);
   }
 
   const update = ev.completed
@@ -2793,7 +2839,7 @@ async function toggleTodoFromDetail(id) {
   const isRecurringActive = ev.type === 'todo' && !ev.completed
     && ev.recurring && ev.recurring.type !== 'none';
   if (isRecurringActive) {
-    await advanceRecurringTodo(ev);
+    await advanceRecurringTodo(ev, detailEventDate);
     closeSheet('sheet-event-detail');
     return;
   }
@@ -3328,11 +3374,11 @@ function openDetailLocationInMaps() {
 }
 
 function confirmLeave() {
-  if (confirm('Dieses Gerät vom Familienkalender trennen? Der Kalender wird nicht gelöscht.')) {
+  const name = state.family?.name ? `„${state.family.name}“` : 'diesem Kalender';
+  if (confirm(`Dieses Gerät von ${name} trennen? Der Kalender wird nicht gelöscht.`)) {
     if (state.unsubFamily) state.unsubFamily();
     if (state.unsubEvents) state.unsubEvents();
-    localStorage.removeItem('familyId');
-    location.reload();
+    leaveCurrentFamilyAndReload();
   }
 }
 
@@ -3407,10 +3453,13 @@ async function copyOwnUid() {
 }
 
 function leaveFromPairing() {
-  if (confirm('Pairing abbrechen und zurück zur Familienauswahl?')) {
+  const others = getFamilyList().filter(f => f.id !== _pairingFamilyId);
+  const msg = others.length
+    ? `Pairing abbrechen und zurück zu „${others[0].name || 'Kalender'}“?`
+    : 'Pairing abbrechen und zurück zur Familienauswahl?';
+  if (confirm(msg)) {
     if (_pairingPollTimer) { clearInterval(_pairingPollTimer); _pairingPollTimer = null; }
-    localStorage.removeItem('familyId');
-    location.reload();
+    leaveCurrentFamilyAndReload(_pairingFamilyId);
   }
 }
 
@@ -3729,6 +3778,15 @@ function stopScanner() {
 // ════════════════════════════════════════════════════════════════
 
 function showSetupChoice() {
+  // v44: Rückweg zum bisherigen Kalender, wenn man nur einen weiteren hinzufügen wollte
+  const back = document.getElementById('setup-back-wrap');
+  const cur = localStorage.getItem('familyId');
+  const known = getFamilyList().find(f => f.id === cur) || getFamilyList()[0];
+  if (back) {
+    back.classList.toggle('hidden', !known);
+    const lbl = document.getElementById('setup-back-label');
+    if (lbl && known) lbl.textContent = `Zurück zu „${known.name || 'Kalender'}“`;
+  }
   showEl('setup-choice');
   hideEl('setup-create-form');
   hideEl('setup-join-form');
@@ -3763,7 +3821,7 @@ async function createFamily() {
     const pinHash = (pinVal.length >= 4) ? await hashPin(pinVal) : null;
     const code = await dbCreateFamily(name, member, pinHash);
     localStorage.setItem('familyId', code);
-    if (pinHash) localStorage.setItem('pin_verified_at', String(Date.now()));
+    if (pinHash) markPinVerified(code);
     startApp(code);
   } catch (e) {
     showError('setup-error', 'Fehler: ' + e.message);
@@ -3788,7 +3846,7 @@ async function joinFamily() {
     if (familyData.pinHash) {
       state.family = { id: code, ...familyData };
       showPinPrompt('PIN für diesen Kalender eingeben', () => {
-        localStorage.setItem('pin_verified_at', String(Date.now()));
+        markPinVerified(code);
         doJoin();
       });
     } else {
@@ -3879,6 +3937,9 @@ function animateViewSlide(dir) {
 
 function startApp(familyId) {
   state.familyId = familyId;
+  localStorage.setItem('familyId', familyId);
+  upsertFamilyInList(familyId, state.family && state.family.id === familyId ? state.family.name : null);
+  sessionStorage.removeItem('fk_add_family');
   hideEl('screen-loading');
   hideEl('screen-setup');
   hideEl('screen-pin');
@@ -3981,6 +4042,8 @@ async function enableNotifications() {
       });
     }
     await dbSavePushSubscription(state.uid, sub.toJSON());
+    // v44: Abo auch in den anderen Kalendern dieses Geräts hinterlegen
+    await savePushSubscriptionInOtherFamilies(sub.toJSON());
     state.hasPushSubscription = true;
     renderNotificationsSettings();
   } catch (err) {
@@ -3995,6 +4058,15 @@ async function disableNotifications() {
     const sub = await reg.pushManager.getSubscription();
     if (sub) await sub.unsubscribe();
     if (state.uid && state.familyId) await dbRemovePushSubscription(state.uid);
+    // v44: auch aus den anderen Kalendern entfernen
+    for (const f of getFamilyList()) {
+      if (f.id === state.familyId) continue;
+      try {
+        await db.collection('families').doc(f.id).update({
+          [`pushSubscriptions.${state.uid}`]: firebase.firestore.FieldValue.delete()
+        });
+      } catch (e) { console.warn('Push-Abo entfernen fehlgeschlagen in', f.id, e); }
+    }
     state.hasPushSubscription = false;
     renderNotificationsSettings();
   } catch (err) {
@@ -4094,8 +4166,16 @@ function removeReminderRow(btnEl) {
   updateReminderAddBtn();
 }
 
-function openEventFromUrl(eventId, dateStr) {
+function openEventFromUrl(eventId, dateStr, familyId) {
   if (!eventId) return;
+  // v44: Push aus einem anderen Kalender → dorthin wechseln und dort öffnen
+  if (familyId && familyId !== state.familyId && getFamilyList().some(f => f.id === familyId)) {
+    const q = new URLSearchParams({ openEvent: eventId, family: familyId });
+    if (dateStr) q.set('date', dateStr);
+    localStorage.setItem('familyId', familyId);
+    location.href = './?' + q.toString();
+    return;
+  }
   const ev = state.events.find(e => e.id === eventId);
   if (!ev) {
     state.pendingOpenEvent = { eventId, date: dateStr };
@@ -4135,6 +4215,272 @@ function collectRemindersFromForm() {
     out.push({ offsetMinutes: off });
   }
   return out;
+}
+
+// ════════════════════════════════════════════════════════════════
+//  v44: MULTIKALENDER — mehrere Familien pro Gerät, Umschalten, Kopieren
+// ════════════════════════════════════════════════════════════════
+// Das Gerät merkt sich alle Kalender, denen es angehört (localStorage `familyList`).
+// Zugriff regelt weiterhin allowedUids je Familie — dieselbe Geräte-UID darf in mehreren stehen.
+// Umschalten = familyId setzen + Neuladen (sauberer Neustart aller Listener/Filter/Feiertage).
+
+function getFamilyList() {
+  try {
+    const l = JSON.parse(localStorage.getItem('familyList') || '[]');
+    return Array.isArray(l) ? l.filter(f => f && f.id) : [];
+  } catch { return []; }
+}
+function saveFamilyList(list) {
+  try { localStorage.setItem('familyList', JSON.stringify(list)); } catch {}
+}
+function upsertFamilyInList(id, name) {
+  if (!id) return;
+  const list = getFamilyList();
+  const f = list.find(x => x.id === id);
+  if (f) {
+    if (name && f.name !== name) { f.name = name; saveFamilyList(list); }
+  } else {
+    list.push({ id, name: name || '' });
+    saveFamilyList(list);
+  }
+}
+function removeFamilyFromList(id) {
+  saveFamilyList(getFamilyList().filter(f => f.id !== id));
+}
+
+// Aktuellen (oder angegebenen) Kalender vom Gerät entfernen → nächsten bekannten öffnen, sonst Setup.
+function leaveCurrentFamilyAndReload(fid) {
+  const id = fid || state.familyId || localStorage.getItem('familyId');
+  if (id) removeFamilyFromList(id);
+  sessionStorage.removeItem('fk_add_family');
+  const next = getFamilyList()[0];
+  if (next) localStorage.setItem('familyId', next.id);
+  else localStorage.removeItem('familyId');
+  location.href = './';
+}
+
+function switchFamily(id) {
+  if (!id || id === state.familyId) return;
+  localStorage.setItem('familyId', id);
+  location.href = './';
+}
+
+function addAnotherFamily() {
+  sessionStorage.setItem('fk_add_family', '1');
+  location.href = './';
+}
+
+function cancelAddFamily() {
+  sessionStorage.removeItem('fk_add_family');
+  const cur = localStorage.getItem('familyId');
+  const list = getFamilyList();
+  if (!list.some(f => f.id === cur) && list[0]) localStorage.setItem('familyId', list[0].id);
+  location.href = './';
+}
+
+function renderCalendarsSettings() {
+  const list = getFamilyList();
+  const html = list.map(f => {
+    const active = f.id === state.familyId;
+    return `<button type="button" class="calendar-row${active ? ' active' : ''}" ${active ? '' : `onclick="App.switchFamily('${f.id}')"`}>
+      <span class="calendar-row-dot"></span>
+      <span class="calendar-row-name">${escapeHtml(f.name || formatCode(f.id))}</span>
+      <span class="calendar-row-state">${active ? 'Aktiv' : 'Wechseln'}</span>
+    </button>`;
+  }).join('');
+  setHTML('calendars-list', html);
+  const head = document.getElementById('header-family-name');
+  if (head) {
+    head.textContent = list.length > 1 ? (state.family?.name || '') : '';
+    head.classList.toggle('hidden', list.length <= 1);
+  }
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+// Push-Abo dieses Geräts in einem Kalender nachtragen, wenn es dort fehlt oder veraltet ist.
+let _pushSyncedFor = null;
+async function ensurePushSubscriptionForFamily() {
+  if (_pushSyncedFor === state.familyId || !state.uid || !isPushSupported()) return;
+  _pushSyncedFor = state.familyId;
+  try {
+    if (Notification.permission !== 'granted') return;
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const have = state.family?.pushSubscriptions?.[state.uid];
+    if (have && have.endpoint === sub.endpoint) return;
+    await dbSavePushSubscription(state.uid, sub.toJSON());
+  } catch (e) { console.warn('Push-Sync fehlgeschlagen', e); }
+}
+
+async function savePushSubscriptionInOtherFamilies(subJson) {
+  for (const f of getFamilyList()) {
+    if (f.id === state.familyId) continue;
+    try {
+      await db.collection('families').doc(f.id).update({
+        [`pushSubscriptions.${state.uid}`]: { ...subJson, createdAt: firebase.firestore.FieldValue.serverTimestamp() }
+      });
+    } catch (e) { console.warn('Push-Abo speichern fehlgeschlagen in', f.id, e); }
+  }
+}
+
+// ── Kopieren in anderen Kalender ────────────────────────────────
+// Kopie = eigenständiger neuer Eintrag im Ziel (keine Verknüpfung). Serien werden komplett kopiert.
+const copyState = { ev: null, targetId: null, target: null };
+
+function openCopyEvent() {
+  const ev = state.events.find(e => e.id === detailEventId);
+  if (!ev || isPrivateForOthers(ev)) return;
+  copyState.ev = ev;
+  copyState.targetId = null;
+  copyState.target = null;
+  const others = getFamilyList().filter(f => f.id !== state.familyId);
+  const kind = ev.type === 'todo' ? 'Todo' : ev.type === 'geburtstag' ? 'Geburtstag' : 'Termin';
+  const series = ev.recurring && ev.recurring.type && ev.recurring.type !== 'none' && ev.type !== 'geburtstag';
+  setHTML('copy-event-info', `${kind} „${escapeHtml(ev.title || '')}“${series ? ' — die ganze Serie wird kopiert' : ''}. Die Kopie ist danach eigenständig.`);
+  setHTML('copy-target-list', others.map(f => `
+    <button type="button" class="calendar-row" id="copy-target-${f.id}" onclick="App.selectCopyTarget('${f.id}')">
+      <span class="calendar-row-dot"></span>
+      <span class="calendar-row-name">${escapeHtml(f.name || formatCode(f.id))}</span>
+    </button>`).join(''));
+  setHTML('copy-members-selector', '');
+  hideEl('copy-members-group');
+  hideError('copy-error');
+  closeSheet('sheet-event-detail');
+  setTimeout(() => {
+    openSheet('sheet-copy-event');
+    if (others.length === 1) selectCopyTarget(others[0].id);
+  }, 300);
+}
+
+async function selectCopyTarget(id) {
+  copyState.targetId = id;
+  copyState.target = null;
+  document.querySelectorAll('#copy-target-list .calendar-row').forEach(el =>
+    el.classList.toggle('active', el.id === `copy-target-${id}`));
+  hideError('copy-error');
+  showEl('copy-members-group');
+  setHTML('copy-members-selector', '<p class="settings-hint">Lade Personen…</p>');
+  try {
+    const doc = await db.collection('families').doc(id).get();
+    if (copyState.targetId !== id) return;
+    if (!doc.exists) throw new Error('Kalender nicht gefunden');
+    copyState.target = doc.data();
+    renderCopyMembersSelector();
+  } catch (e) {
+    setHTML('copy-members-selector', '');
+    showError('copy-error', e.code === 'permission-denied'
+      ? 'Dieses Gerät ist in dem Kalender nicht (mehr) freigeschaltet.'
+      : 'Kalender konnte nicht geladen werden: ' + (e.message || e));
+  }
+}
+
+// Ziel-Person für einen privaten Eintrag: wer dieses Gerät im Zielkalender ist.
+function copyTargetOwnMemberId() {
+  return copyState.target?.uidToMember?.[state.uid] || null;
+}
+
+function renderCopyMembersSelector() {
+  const ev = copyState.ev, tgt = copyState.target;
+  const members = tgt.members || [];
+  const ownPrivate = !!ev.privateMemberId;
+  const myTarget = copyTargetOwnMemberId();
+  if (ownPrivate && myTarget) {
+    setHTML('copy-members-selector', `<p class="settings-hint">🔒 Wird als privater Eintrag für dich kopiert.</p>`);
+    return;
+  }
+  // Vorauswahl: gleiche Namen wie im Original, sonst „Alle"
+  const srcNames = (ev.memberIds || []).filter(x => x !== 'all')
+    .map(id => (getMember(id)?.name || '').trim().toLowerCase()).filter(Boolean);
+  const pre = members.filter(m => srcNames.includes((m.name || '').trim().toLowerCase())).map(m => m.id);
+  const isAll = pre.length === 0;
+  let html = ownPrivate ? `<p class="settings-hint">Hinweis: Dieses Gerät ist im Zielkalender keiner Person zugeordnet — die Kopie wird nicht privat.</p>` : '';
+  html += `<div class="members-selector">`;
+  html += `<button type="button" class="member-chip-select${isAll ? ' checked' : ''}" id="copy-check-all"
+      style="--chip-color:#4361ee" onclick="App.toggleCopyMember('all')">
+    <span class="mcs-avatar" style="background:#4361ee">A</span><span class="mcs-name">Alle</span></button>`;
+  for (const m of members) {
+    const sel = !isAll && pre.includes(m.id);
+    html += `<button type="button" class="member-chip-select${sel ? ' checked' : ''}" id="copy-check-${m.id}"
+        style="--chip-color:${m.color}" onclick="App.toggleCopyMember('${m.id}')">
+      ${getMemberAvatar(m,'sm')}<span class="mcs-name">${escapeHtml(m.name)}</span></button>`;
+  }
+  html += `</div>`;
+  setHTML('copy-members-selector', html);
+}
+
+function toggleCopyMember(id) {
+  const members = copyState.target?.members || [];
+  const allEl = document.getElementById('copy-check-all');
+  if (id === 'all') {
+    if (allEl) allEl.classList.add('checked');
+    members.forEach(m => document.getElementById(`copy-check-${m.id}`)?.classList.remove('checked'));
+    return;
+  }
+  const el = document.getElementById(`copy-check-${id}`);
+  if (!el) return;
+  if (allEl) allEl.classList.remove('checked');
+  el.classList.toggle('checked');
+  const any = members.some(m => document.getElementById(`copy-check-${m.id}`)?.classList.contains('checked'));
+  if (!any && allEl) allEl.classList.add('checked');
+}
+
+function getCopySelectedMemberIds() {
+  const allEl = document.getElementById('copy-check-all');
+  if (!allEl || allEl.classList.contains('checked')) return ['all'];
+  const ids = (copyState.target?.members || [])
+    .filter(m => document.getElementById(`copy-check-${m.id}`)?.classList.contains('checked'))
+    .map(m => m.id);
+  return ids.length ? ids : ['all'];
+}
+
+// Reine Datenaufbereitung (ohne Firestore) — separat testbar.
+function buildCopyDoc(ev, targetFamily, uid, selectedMemberIds) {
+  const SKIP = ['id', 'createdAt', 'createdBy', 'updatedAt', 'assignNotifyPending', 'assignNotify',
+                'completedAt', 'privateMemberId', 'memberIds', 'hasReminders',
+                '_recurringInstance', '_multiDay', '_multiDayStart', '_multiDayEnd', '_birthdayYear', '_originalDate'];
+  const out = {};
+  for (const k of Object.keys(ev)) if (!SKIP.includes(k)) out[k] = ev[k];
+  if (out.recurring) out.recurring = { ...out.recurring, ...(out.recurring.exceptions ? { exceptions: [...out.recurring.exceptions] } : {}) };
+  const myTarget = (targetFamily.uidToMember || {})[uid] || null;
+  if (ev.privateMemberId && myTarget) {
+    out.privateMemberId = myTarget;
+    out.memberIds = [myTarget];
+  } else {
+    out.privateMemberId = null;
+    out.memberIds = selectedMemberIds && selectedMemberIds.length ? selectedMemberIds : ['all'];
+  }
+  out.hasReminders = Array.isArray(out.reminders) && out.reminders.length > 0;
+  out.createdBy = { memberId: myTarget, uid: uid || null };
+  out.copiedFrom = { familyId: state.familyId || null, eventId: ev.id || null };
+  return out;
+}
+
+async function confirmCopyEvent() {
+  const ev = copyState.ev;
+  if (!ev) return closeSheet('sheet-copy-event');
+  if (!copyState.targetId) return showError('copy-error', 'Bitte Zielkalender wählen');
+  if (!copyState.target) return showError('copy-error', 'Zielkalender wird noch geladen …');
+  const btn = document.getElementById('btn-confirm-copy');
+  if (btn) { btn.disabled = true; btn.textContent = 'Kopiert…'; }
+  try {
+    const data = buildCopyDoc(ev, copyState.target, state.uid, getCopySelectedMemberIds());
+    data.createdAt = firebase.firestore.FieldValue.serverTimestamp();
+    if (data.completed) data.completedAt = firebase.firestore.FieldValue.serverTimestamp();
+    await commitWrite(db.collection('families').doc(copyState.targetId).collection('events').add(data));
+    const name = getFamilyList().find(f => f.id === copyState.targetId)?.name || 'anderen Kalender';
+    closeSheet('sheet-copy-event');
+    setTimeout(() => alert(`✓ Nach „${name}“ kopiert`), 250);
+  } catch (e) {
+    showError('copy-error', e.code === 'permission-denied'
+      ? 'Keine Berechtigung im Zielkalender.'
+      : 'Kopieren fehlgeschlagen: ' + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = 'Kopieren'; }
+  }
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -4188,6 +4534,9 @@ const App = {
   // Idee 2: Push-Erinnerungen
   toggleNotifications,
   addReminderRow, removeReminderRow, onReminderSelectChange,
+  // v44: Multikalender
+  switchFamily, addAnotherFamily, cancelAddFamily,
+  openCopyEvent, selectCopyTarget, toggleCopyMember, confirmCopyEvent,
 };
 
 // ════════════════════════════════════════════════════════════════
@@ -4231,7 +4580,7 @@ setupEndDateDefault();
     // Idee 2: Notification-Click vom SW empfangen
     navigator.serviceWorker.addEventListener('message', (event) => {
       if (event.data?.type === 'open-event') {
-        openEventFromUrl(event.data.eventId, event.data.date);
+        openEventFromUrl(event.data.eventId, event.data.date, event.data.familyId);
       }
     });
   }
@@ -4241,6 +4590,11 @@ setupEndDateDefault();
     const params = new URLSearchParams(location.search);
     const evId = params.get('openEvent');
     const evDate = params.get('date');
+    const evFamily = params.get('family');
+    // v44: Push aus anderem Kalender → vor dem Laden auf diesen Kalender umstellen
+    if (evFamily && getFamilyList().some(f => f.id === evFamily)) {
+      localStorage.setItem('familyId', evFamily);
+    }
     if (evId) {
       state.pendingOpenEvent = { eventId: evId, date: evDate };
       history.replaceState(null, '', location.pathname);
@@ -4271,7 +4625,9 @@ setupEndDateDefault();
   });
 
   const savedId = localStorage.getItem('familyId');
-  if (savedId) {
+  if (savedId && sessionStorage.getItem('fk_add_family')) {
+    showSetup();
+  } else if (savedId) {
     db.collection('families').doc(savedId).get().then(doc => {
       if (doc.exists) {
         const familyData = doc.data();
