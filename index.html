@@ -307,14 +307,6 @@
     <div id="tab-einstellungen" class="tab-pane hidden">
       <div class="settings-wrap">
 
-        <!-- v44: Multikalender -->
-        <section class="settings-section">
-          <h3>Kalender</h3>
-          <p class="settings-hint">Kalender, denen dieses Gerät angehört. Antippen zum Wechseln.</p>
-          <div id="calendars-list" class="calendars-list"></div>
-          <button class="btn-add-dashed" onclick="App.addAnotherFamily()">+ Weiteren Kalender hinzufügen</button>
-        </section>
-
         <section class="settings-section">
           <div class="settings-section-head">
             <h3>Familienmitglieder</h3>
@@ -444,6 +436,14 @@
           <p class="settings-hint">Push-Benachrichtigungen für Termine, Todos und Geburtstage. Pro Gerät einzeln aktivieren.</p>
           <p id="notifications-status" class="settings-hint" style="margin:8px 0"></p>
           <button id="notifications-toggle-btn" class="btn-secondary btn-full" onclick="App.toggleNotifications()">Aktivieren</button>
+        </section>
+
+        <!-- v44: Multikalender -->
+        <section class="settings-section">
+          <h3>Kalender</h3>
+          <p class="settings-hint">Kalender, denen dieses Gerät angehört. Antippen zum Wechseln.</p>
+          <div id="calendars-list" class="calendars-list"></div>
+          <button class="btn-add-dashed" onclick="App.addAnotherFamily()">+ Weiteren Kalender hinzufügen</button>
         </section>
 
         <section class="settings-section">
