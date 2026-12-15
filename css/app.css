@@ -220,6 +220,12 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   border-radius: 8px;
 }
 .header-title-btn:active { background: var(--border); }
+/* v44 Multikalender: Kalendername klein unter dem Titel (nur bei >1 Kalender) */
+.header-title-btn { display: flex; flex-direction: column; align-items: center; line-height: 1.15; }
+.header-family-name {
+  font-size: .68rem; font-weight: 600; color: var(--primary);
+  max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 
 /* View Tabs */
 #view-tabs {
@@ -1311,7 +1317,19 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   --text-2:        #8888aa;
   --primary-light: #1e2a4a;
   --danger-light:  #2d1a1e;
+  /* v44: native Controls (Datum/Uhrzeit-Picker, Scrollbars) im Dunkel-Schema rendern */
+  color-scheme: dark;
 }
+/* v44: Kalender-/Uhr-Symbol in Datums- und Zeitfeldern im Dark Mode gut sichtbar
+   (Chrome/Edge/Android; iOS zeigt kein Symbol). color-scheme:dark macht es hell,
+   hier zusätzlich volle Deckkraft (Standard ist gedimmt). */
+[data-theme="dark"] input[type="date"]::-webkit-calendar-picker-indicator,
+[data-theme="dark"] input[type="time"]::-webkit-calendar-picker-indicator {
+  opacity: 1;
+  cursor: pointer;
+}
+[data-theme="dark"] input[type="date"],
+[data-theme="dark"] input[type="time"] { color: var(--text); }
 [data-theme="dark"] .month-cell.other-month { background: #0d0d14; }
 [data-theme="dark"] .month-cell.other-month .cell-day { color: #3a3a5a; }
 [data-theme="dark"] .wg-hour::after { border-color: #22223a; }
@@ -1642,3 +1660,22 @@ body:not(.ls-nav-collapsed) .ls-nav-toggle svg { transform: rotate(180deg); }
   font-size: .72rem; font-weight: 600; vertical-align: middle;
   background: var(--primary-light); color: var(--primary);
 }
+
+/* ── v44: Multikalender (Kalenderliste + Kopier-Ziel) ───────── */
+.calendars-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 4px; }
+.calendar-row {
+  display: flex; align-items: center; gap: 10px;
+  width: 100%; padding: 12px 14px;
+  background: var(--bg); border: 1.5px solid transparent; border-radius: var(--radius);
+  color: var(--text); font-size: .95rem; text-align: left;
+}
+.calendar-row:active { background: var(--primary-light); }
+.calendar-row-dot {
+  width: 12px; height: 12px; border-radius: 50%; flex-shrink: 0;
+  border: 2px solid var(--text-2);
+}
+.calendar-row-name { flex: 1; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.calendar-row-state { font-size: .8rem; color: var(--primary); font-weight: 600; }
+.calendar-row.active { border-color: var(--primary); background: var(--primary-light); }
+.calendar-row.active .calendar-row-dot { background: var(--primary); border-color: var(--primary); }
+.calendar-row.active .calendar-row-state { color: var(--text-2); }
