@@ -157,7 +157,7 @@ function memberName(family, memberId) {
   const m = (family.members || []).find(x => x.id === memberId);
   return (m && m.name) || 'Jemand';
 }
-function formatAssignPayload(ev, family) {
+function formatAssignPayload(ev, family, familyId) {
   const an = ev.assignNotify || {};
   const fromName = memberName(family, an.fromMemberId);
   const isTodo = ev.type === 'todo';
@@ -177,7 +177,7 @@ function formatAssignPayload(ev, family) {
     title,
     body,
     tag: `assign|${ev.id}`,
-    data: { eventId: ev.id, date: ev.date || null },
+    data: { eventId: ev.id, date: ev.date || null, familyId: familyId || null },
   });
 }
 
@@ -199,6 +199,14 @@ function formatTitle(ev) {
   return ev.title || 'Termin';
 }
 
+// v44 Multikalender: Geräte in mehreren Kalendern bekommen den Kalendernamen vor den Titel.
+function withFamilyPrefix(payloadStr, uid, family, uidFamilyCount) {
+  if ((uidFamilyCount.get(uid) || 0) < 2 || !family.name) return payloadStr;
+  const p = JSON.parse(payloadStr);
+  p.title = `[${family.name}] ${p.title}`;
+  return JSON.stringify(p);
+}
+
 // ── Hauptlauf ───────────────────────────────────────────────
 (async () => {
   const now = Date.now();
@@ -215,6 +223,11 @@ function formatTitle(ev) {
   const doFullScan = (metaData.lastFullScanISO || null) !== todayISO;
 
   const families = await db.collection('families').get();
+  // v44: in wie vielen Kalendern ist jede Geräte-UID freigeschaltet?
+  const uidFamilyCount = new Map();
+  for (const f of families.docs) {
+    for (const u of (f.data().allowedUids || [])) uidFamilyCount.set(u, (uidFamilyCount.get(u) || 0) + 1);
+  }
   let pushCount = 0;
   let assignPushed = 0;
   let errCount = 0;
@@ -307,7 +320,7 @@ function formatTitle(ev) {
             title: formatTitle(ev),
             body: formatBody(ev, inst.dateISO, off),
             tag: dedupKey,
-            data: { eventId: ev.id, date: inst.dateISO },
+            data: { eventId: ev.id, date: inst.dateISO, familyId },
           };
           const payloadStr = JSON.stringify(payload);
 
@@ -315,7 +328,7 @@ function formatTitle(ev) {
             const sub = subs[uid];
             if (!sub || !sub.endpoint) continue;
             try {
-              await webpush.sendNotification(sub, payloadStr);
+              await webpush.sendNotification(sub, withFamilyPrefix(payloadStr, uid, family, uidFamilyCount));
               pushCount++;
             } catch (err) {
               errCount++;
@@ -355,12 +368,12 @@ function formatTitle(ev) {
         const recipients = getUidsForMembers(targets, family)
           .filter(uid => (family.uidToMember || {})[uid] !== an.fromMemberId);
         if (!recipients.length) continue;
-        const payloadStr = formatAssignPayload(ev, family);
+        const payloadStr = formatAssignPayload(ev, family, familyId);
         for (const uid of recipients) {
           const sub = subs[uid];
           if (!sub || !sub.endpoint) continue;
           try {
-            await webpush.sendNotification(sub, payloadStr);
+            await webpush.sendNotification(sub, withFamilyPrefix(payloadStr, uid, family, uidFamilyCount));
             pushCount++;
             assignPushed++;
           } catch (err) {
