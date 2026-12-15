@@ -1,4 +1,4 @@
-const CACHE = 'familienkalender-v43';
+const CACHE = 'familienkalender-v44';
 const ASSETS = [
   './',
   './index.html',
@@ -69,6 +69,7 @@ self.addEventListener('notificationclick', (event) => {
   const params = new URLSearchParams();
   if (data.eventId) params.set('openEvent', data.eventId);
   if (data.date) params.set('date', data.date);
+  if (data.familyId) params.set('family', data.familyId);   // v44 Multikalender
   const targetUrl = `./${params.toString() ? '?' + params.toString() : ''}`;
 
   event.waitUntil((async () => {
@@ -76,7 +77,7 @@ self.addEventListener('notificationclick', (event) => {
     for (const c of list) {
       if (c.url.includes(self.registration.scope) || c.url.includes('/Familienkalender/') || c.url.includes('localhost')) {
         await c.focus();
-        c.postMessage({ type: 'open-event', eventId: data.eventId, date: data.date });
+        c.postMessage({ type: 'open-event', eventId: data.eventId, date: data.date, familyId: data.familyId || null });
         return;
       }
     }

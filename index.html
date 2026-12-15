@@ -59,6 +59,12 @@
       <button class="btn-secondary btn-full" onclick="App.showSetupJoin()">
         Bestehendem Kalender beitreten
       </button>
+      <!-- v44 Multikalender: nur sichtbar, wenn schon ein Kalender auf dem Gerät ist -->
+      <div id="setup-back-wrap" class="hidden">
+        <button class="btn-text btn-full" style="margin-top:8px" onclick="App.cancelAddFamily()">
+          <span id="setup-back-label">Zurück</span>
+        </button>
+      </div>
     </div>
 
     <div id="setup-create-form" class="hidden">
@@ -178,6 +184,7 @@
 
     <button class="header-title-btn" onclick="App.goToToday()">
       <span id="header-title">Mai 2026</span>
+      <span id="header-family-name" class="header-family-name hidden"></span>
     </button>
 
     <div class="header-right">
@@ -299,6 +306,14 @@
     <!-- ── Einstellungen Tab ── -->
     <div id="tab-einstellungen" class="tab-pane hidden">
       <div class="settings-wrap">
+
+        <!-- v44: Multikalender -->
+        <section class="settings-section">
+          <h3>Kalender</h3>
+          <p class="settings-hint">Kalender, denen dieses Gerät angehört. Antippen zum Wechseln.</p>
+          <div id="calendars-list" class="calendars-list"></div>
+          <button class="btn-add-dashed" onclick="App.addAnotherFamily()">+ Weiteren Kalender hinzufügen</button>
+        </section>
 
         <section class="settings-section">
           <div class="settings-section-head">
@@ -914,6 +929,31 @@
       <label class="form-label">Wer wird zugeordnet?</label>
       <div id="ical-members-selector"></div>
     </div>
+    <div class="sheet-spacer"></div>
+  </div>
+</div>
+
+<!-- ══════════════════════════════════════════
+     BOTTOM SHEET: IN ANDEREN KALENDER KOPIEREN (v44)
+══════════════════════════════════════════ -->
+<div id="sheet-copy-event" class="bottom-sheet hidden">
+  <div class="sheet-handle"></div>
+  <div class="sheet-header">
+    <button class="btn-text" onclick="App.closeSheet('sheet-copy-event')">Abbrechen</button>
+    <h3>Kopieren</h3>
+    <button class="btn-primary-text" id="btn-confirm-copy" onclick="App.confirmCopyEvent()">Kopieren</button>
+  </div>
+  <div class="sheet-body">
+    <p class="settings-hint" id="copy-event-info"></p>
+    <div class="form-group">
+      <label class="form-label">Ziel-Kalender</label>
+      <div id="copy-target-list" class="calendars-list"></div>
+    </div>
+    <div class="form-group hidden" id="copy-members-group">
+      <label class="form-label">Für wen?</label>
+      <div id="copy-members-selector"></div>
+    </div>
+    <div id="copy-error" class="error-msg hidden"></div>
     <div class="sheet-spacer"></div>
   </div>
 </div>
