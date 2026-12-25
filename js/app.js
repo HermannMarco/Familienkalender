@@ -1674,10 +1674,16 @@ function renderSettings() {
   if (members.length === 0) {
     setHTML('members-list', '<p style="color:var(--text-2);font-size:.9rem">Noch keine Mitglieder</p>');
   } else {
-    setHTML('members-list', members.map(m => `
+    // v45: Reihenfolge per ↑/↓ änderbar (bestimmt Reihenfolge in Filter, Auswahl, Liste)
+    const multi = members.length > 1;
+    setHTML('members-list', members.map((m, i) => `
       <div class="member-row">
         ${getMemberAvatar(m,'md')}
         <div class="member-name-text">${m.name}${m.isChild ? ' <span class="member-child-badge">Kind</span>' : ''}</div>
+        ${multi ? `<div class="member-order-btns">
+          <button class="member-order-btn" aria-label="Nach oben" ${i === 0 ? 'disabled' : ''} onclick="App.moveMember('${m.id}',-1)">↑</button>
+          <button class="member-order-btn" aria-label="Nach unten" ${i === members.length - 1 ? 'disabled' : ''} onclick="App.moveMember('${m.id}',1)">↓</button>
+        </div>` : ''}
         <button class="member-edit-btn" onclick="App.openEditMember('${m.id}')">Bearbeiten</button>
       </div>
     `).join(''));
@@ -1986,6 +1992,25 @@ async function saveMember() {
     showError('member-form-error', 'Fehler beim Speichern: ' + e.message);
   } finally {
     if (btn) { btn.textContent = 'Speichern'; btn.disabled = false; }
+  }
+}
+
+// v45: Mitglied in der Reihenfolge verschieben (dir = -1 hoch, +1 runter)
+let memberMoveBusy = false;
+async function moveMember(id, dir) {
+  if (memberMoveBusy) return;
+  const members = [...(state.family?.members || [])];
+  const idx = members.findIndex(m => m.id === id);
+  const target = idx + dir;
+  if (idx < 0 || target < 0 || target >= members.length) return;
+  [members[idx], members[target]] = [members[target], members[idx]];
+  memberMoveBusy = true;
+  try {
+    await commitWrite(dbUpdateFamily({ members }));
+  } catch (e) {
+    alert('Reihenfolge konnte nicht gespeichert werden: ' + e.message);
+  } finally {
+    memberMoveBusy = false;
   }
 }
 
@@ -4498,7 +4523,7 @@ const App = {
   applyRecurringAction,
   toggleTodo, toggleTodoFromDetail,
   setTodoFilter,
-  openAddMember, openEditMember, saveMember,
+  openAddMember, openEditMember, saveMember, moveMember,
   selectColor,
   toggleAllMembers, toggleMember,
   onPrivateToggle,
