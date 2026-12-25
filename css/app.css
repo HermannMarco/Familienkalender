@@ -752,6 +752,16 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   padding: 4px 8px; border-radius: 6px; font-size: .82rem;
 }
 .member-edit-btn:active { background: var(--border); }
+/* v45: Reihenfolge-Pfeile */
+.member-order-btns { display: flex; gap: 4px; }
+.member-order-btn {
+  width: 32px; height: 32px; border-radius: 8px;
+  background: var(--bg); color: var(--text);
+  font-size: 1rem; font-weight: 600;
+  display: flex; align-items: center; justify-content: center;
+}
+.member-order-btn:active:not(:disabled) { background: var(--border); }
+.member-order-btn:disabled { opacity: .3; cursor: default; }
 
 /* Family code */
 .family-code-card {
