@@ -630,6 +630,9 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   transition: transform .1s;
 }
 .event-card:active { transform: scale(.98); }
+/* v46 Bug 1b: beim Drücken des Erledigt-Kreises NICHT skalieren — sonst wandert der Kreis
+   auf breiten (Desktop-)Karten unter dem Mauszeiger weg und der Klick kommt nie an. */
+.event-card:has(.todo-check-wrap:active) { transform: none; }
 .event-card-bar {
   width: 4px;
   border-radius: 2px;
@@ -665,6 +668,13 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   cursor: pointer;
   display: flex; align-items: center; justify-content: center;
   flex-shrink: 0;
+  position: relative;
+}
+/* v46: unsichtbar vergrößerte Klickfläche (+10px rundum) */
+.todo-check::before {
+  content: '';
+  position: absolute; inset: -10px;
+  border-radius: 50%;
 }
 .todo-check.done {
   background: var(--success);
