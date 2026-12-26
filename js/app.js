@@ -642,9 +642,23 @@ function canEditEvent(ev) {
 // Termine (nicht Todos/Geburtstage) darf nur ändern/löschen, wer zugeordnet ist
 // („Alle" zählt für jeden) oder den Termin erstellt hat. Weil Nicht-Zugeordnete auch
 // nicht bearbeiten dürfen, kann sich niemand nachträglich selbst eintragen.
+// Sonderregel pro Kalender (Familiencode): Termine darf NUR der Ersteller ändern/löschen.
+// Termine ohne gespeicherten Ersteller (Altbestand vor v41) fallen auf die normale Regel zurück.
+const CREATOR_ONLY_FAMILIES = ['ZGQMHV'];
+function isCreatorOnlyFamily() {
+  return CREATOR_ONLY_FAMILIES.includes(String(state.familyId || '').toUpperCase());
+}
+function isCreatorOnlyEvent(ev) {
+  return isCreatorOnlyFamily() && (ev.type || 'termin') === 'termin' && !!ev.createdBy?.memberId;
+}
+
 function canModifyEvent(ev) {
   if (!canEditEvent(ev)) return false;
   if ((ev.type || 'termin') !== 'termin') return true;
+  if (isCreatorOnlyEvent(ev)) {
+    const me = getCurrentMemberId();
+    return !!me && ev.createdBy.memberId === me;
+  }
   const ids = ev.memberIds || [];
   if (ids.length === 0 || ids.includes('all')) return true;
   // Kinder ohne eigenes Gerät: Termine mit mind. einem Kind darf jeder ändern/löschen.
@@ -655,6 +669,10 @@ function canModifyEvent(ev) {
 }
 
 function modifyDeniedMessage(ev, verb) {
+  if (canEditEvent(ev) && isCreatorOnlyEvent(ev)) {
+    const name = getMember(ev.createdBy.memberId)?.name;
+    return `Diesen Termin kann nur ${name ? name + ' (Ersteller)' : 'der Ersteller'} ${verb}.`;
+  }
   return canEditEvent(ev)
     ? `Diesen Termin können nur zugeordnete Personen ${verb}.`
     : `Dieser Termin ist privat — nur der Ersteller kann ihn ${verb}.`;
@@ -2630,7 +2648,11 @@ function openEventDetail(id, dateStr) {
 
   // Erstell-Vermerk + Hinweis auf fehlende Änderungsrechte, ganz unten
   const createdLine = formatCreatedLine(ev);
-  const lockedLine = (!editable && canEditEvent(ev)) ? 'Nur zugeordnete Personen können diesen Termin ändern oder löschen.' : '';
+  const lockedLine = (!editable && canEditEvent(ev))
+    ? (isCreatorOnlyEvent(ev)
+        ? 'Nur der Ersteller kann diesen Termin ändern oder löschen.'
+        : 'Nur zugeordnete Personen können diesen Termin ändern oder löschen.')
+    : '';
   if (createdLine || lockedLine) {
     html += `<div class="detail-created">${[createdLine, lockedLine].filter(Boolean).join('<br>')}</div>`;
   }
