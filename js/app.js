@@ -1646,7 +1646,9 @@ function renderBirthdays() {
 
     // Pt 10.1: birthday color + 🎁 icon
     let avatarHtml;
-    if (firstMember?.photo) {
+    if (ev.photo) {   // v48: eigenes Geburtstagsfoto hat Vorrang
+      avatarHtml = `<div class="birthday-avatar" style="background:none;padding:0"><img src="${ev.photo}" style="width:40px;height:40px;border-radius:50%;object-fit:cover" alt=""></div>`;
+    } else if (firstMember?.photo) {
       avatarHtml = `<div class="birthday-avatar" style="background:none;padding:0">${getMemberAvatar(firstMember,'lg')}</div>`;
     } else {
       const initial = ev.title ? ev.title[0].toUpperCase() : '?';
@@ -1974,6 +1976,82 @@ function removeMemberPhoto() {
   if (inp) inp.value = '';
 }
 
+// ── v48: eigenes Foto für Geburtstage ─────────────────────────────
+// Gespeichert direkt im Event-Doc (ev.photo), 300px quadratisch → als
+// Detail-Hintergrund schärfer als die 150px-Mitgliederfotos.
+const BIRTHDAY_PHOTO_MAX = 300;
+let currentBirthdayPhoto = '';   // '' = kein Foto, sonst data-URL
+
+function resizeImageFileToSquare(file, max, quality) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(reader.error);
+    reader.onload = (e) => {
+      const imgEl = new Image();
+      imgEl.onerror = () => reject(new Error('Bild konnte nicht gelesen werden'));
+      imgEl.onload = () => {
+        const size = Math.min(imgEl.width, imgEl.height);
+        const out = Math.min(max, size);
+        const canvas = document.createElement('canvas');
+        canvas.width = out; canvas.height = out;
+        canvas.getContext('2d').drawImage(imgEl,
+          (imgEl.width - size) / 2, (imgEl.height - size) / 2, size, size, 0, 0, out, out);
+        resolve(canvas.toDataURL('image/jpeg', quality));
+      };
+      imgEl.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+function setBirthdayPhoto(src) {
+  currentBirthdayPhoto = src || '';
+  const wrap = document.getElementById('birthday-photo-preview-wrap');
+  const img  = document.getElementById('birthday-photo-preview');
+  const inp  = document.getElementById('birthday-photo-input');
+  if (inp) inp.value = '';
+  if (!wrap || !img) return;
+  img.src = currentBirthdayPhoto;
+  wrap.classList.toggle('hidden', !currentBirthdayPhoto);
+}
+
+async function handleBirthdayPhotoInput(evt) {
+  const file = evt.target.files?.[0];
+  if (!file) return;
+  try {
+    const url = await resizeImageFileToSquare(file, BIRTHDAY_PHOTO_MAX, 0.75);
+    setBirthdayPhoto(url);
+  } catch (e) {
+    showError('event-form-error', 'Foto konnte nicht geladen werden');
+  }
+}
+
+function removeBirthdayPhoto() { setBirthdayPhoto(''); }
+
+// ── v48: Personenbilder als Milchglas-Hintergrund in der Detailansicht ──
+// Liefert die Bild-URLs für den Hintergrund: Geburtstag mit eigenem Foto → dieses;
+// sonst Fotos der zugeordneten Personen (nebeneinander). „Alle" und fremd-private
+// Einträge bekommen kein Bild (Marco-Wahl / Privatschutz).
+function getDetailBgPhotos(ev) {
+  if (!ev || isPrivateForOthers(ev)) return [];
+  if (ev.type === 'geburtstag' && ev.photo) return [ev.photo];
+  const ids = (ev.memberIds || []).filter(id => id && id !== 'all');
+  return ids.map(id => getMember(id)?.photo).filter(Boolean);
+}
+
+function renderDetailBackground(ev) {
+  const bg    = document.getElementById('detail-bg');
+  const sheet = document.getElementById('sheet-event-detail');
+  if (!bg || !sheet) return;
+  const photos = getDetailBgPhotos(ev);
+  sheet.classList.toggle('has-detail-bg', photos.length > 0);
+  if (!photos.length) { bg.innerHTML = ''; bg.classList.add('hidden'); return; }
+  bg.innerHTML = `<div class="detail-bg-inner">${
+    photos.map(p => `<div class="detail-bg-slice" style="background-image:url('${p}')"></div>`).join('')
+  }</div>`;
+  bg.classList.remove('hidden');
+}
+
 async function saveMember() {
   const name = document.getElementById('member-name').value.trim();
   if (!name) { showError('member-form-error', 'Bitte Namen eingeben'); return; }
@@ -2070,6 +2148,7 @@ function openAddEvent(type = 'termin', prefillDate = null, prefillTime = null) {
   // Pt 6: reset no-year checkbox
   const noYearChk = document.getElementById('event-no-year');
   if (noYearChk) noYearChk.checked = false;
+  setBirthdayPhoto('');   // v48
   hideEl('time-inputs');
   hideEl('recurring-options');
   hideEl('recurring-end-date-wrap');
@@ -2131,6 +2210,7 @@ function openEditEvent(eventId, dateStr) {
     const base = parseDate(ev.date);
     noYearChk.checked = base && base.getFullYear() <= 1900;
   }
+  setBirthdayPhoto(ev.type === 'geburtstag' ? (ev.photo || '') : '');   // v48
 
   const hasTime = !!ev.startTime;
   document.getElementById('event-has-time').checked = hasTime;
@@ -2202,6 +2282,9 @@ function applyEventTypeUI(type) {
   // Pt 6: show no-year checkbox only for birthdays
   const noYearGroup = document.getElementById('no-year-group');
   if (noYearGroup) noYearGroup.classList.toggle('hidden', !isBirthday);
+  // v48: eigenes Foto nur bei Geburtstagen
+  const bdPhotoGroup = document.getElementById('birthday-photo-group');
+  if (bdPhotoGroup) bdPhotoGroup.classList.toggle('hidden', !isBirthday);
 
   // Idee 1: Privat-Checkbox nur für Termine und Todos sichtbar — UND nur wenn
   // dieses Gerät einer Person zugeordnet ist (sonst gibt's keinen Owner zum Setzen).
@@ -2458,6 +2541,7 @@ async function saveEvent() {
     data.recurring = { type: 'yearly', interval: 1 };
     data.endDate = null; // Pt 10.2
     data.privateMemberId = null;
+    data.photo = currentBirthdayPhoto || null;   // v48: eigenes Geburtstagsfoto
   }
 
   // Zuweisungs-Push: bei NEUanlage eines Termins/Todos, der ausschließlich anderen
@@ -2526,6 +2610,7 @@ function openEventDetail(id, dateStr) {
   const editable = canModifyEvent(ev);
   const editBtn  = document.querySelector('#sheet-event-detail .hdr-actions');
   if (editBtn) editBtn.style.visibility = editable ? '' : 'hidden';
+  renderDetailBackground(ev);   // v48
 
   const hidden = isPrivateForOthers(ev);
   const ownPrivIcon = (ev.privateMemberId && !hidden) ? '🔒 ' : '';
@@ -4569,6 +4654,8 @@ const App = {
   exportTermine, sharePendingExport,
   // Pt 19: member photo
   handleMemberPhotoInput, removeMemberPhoto,
+  // v48: Geburtstagsfoto
+  handleBirthdayPhotoInput, removeBirthdayPhoto,
   // Pt 26: PIN
   confirmPin,
   openSetPIN, openChangePIN, openRemovePIN, savePinManage,
