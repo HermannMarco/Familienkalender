@@ -1,4 +1,4 @@
-const CACHE = 'familienkalender-v49';
+const CACHE = 'familienkalender-v50';
 const ASSETS = [
   './',
   './index.html',
