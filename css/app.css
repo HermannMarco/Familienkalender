@@ -1328,6 +1328,35 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
   margin-bottom: 14px;
 }
 
+/* ── v48: Personenbild als Milchglas-Hintergrund in der Detailansicht ── */
+#sheet-event-detail.has-detail-bg { overflow: hidden; }
+#sheet-event-detail.has-detail-bg > .sheet-handle,
+#sheet-event-detail.has-detail-bg > .sheet-header,
+#sheet-event-detail.has-detail-bg > .sheet-body { position: relative; z-index: 1; }
+#sheet-event-detail.has-detail-bg > .sheet-header { border-bottom-color: transparent; }
+.detail-bg {
+  position: absolute; inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+  opacity: .55;
+  /* läuft nach unten in die normale Sheet-Farbe aus → Text bleibt lesbar */
+  -webkit-mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.55) 45%, transparent 90%);
+          mask-image: linear-gradient(to bottom, #000 0%, rgba(0,0,0,.55) 45%, transparent 90%);
+}
+.detail-bg-inner {
+  position: absolute; inset: -60px;          /* Überstand, damit der Blur keine hellen Ränder zieht */
+  display: flex;
+  filter: blur(24px) saturate(1.5);          /* Blur auf dem Container → weiche Übergänge zwischen Personen */
+  transform: translateZ(0);
+}
+.detail-bg-slice {
+  flex: 1;
+  background-size: cover;
+  background-position: center 30%;
+}
+:root[data-theme="dark"] .detail-bg { opacity: .45; }
+
 /* ── Pt 18: Dark Mode ───────────────────────── */
 :root[data-theme="dark"] {
   --bg:            #0f0f17;
