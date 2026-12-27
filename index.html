@@ -571,6 +571,19 @@
       </div>
     </div>
 
+    <!-- v48: eigenes Foto für Geburtstage -->
+    <div class="form-group hidden" id="birthday-photo-group">
+      <label class="form-label">Foto (optional)</label>
+      <div id="birthday-photo-preview-wrap" class="member-photo-preview-wrap hidden">
+        <img id="birthday-photo-preview" class="member-photo-preview-img" src="" alt="">
+        <button type="button" class="btn-text" style="color:var(--danger);font-size:.85rem" onclick="App.removeBirthdayPhoto()">Entfernen</button>
+      </div>
+      <label class="btn-secondary btn-full" style="cursor:pointer;text-align:center;display:block">
+        Foto auswählen
+        <input type="file" id="birthday-photo-input" accept="image/*" style="display:none" onchange="App.handleBirthdayPhotoInput(event)">
+      </label>
+    </div>
+
     <div class="form-group" id="time-group">
       <div class="form-label-row">
         <label class="form-label" for="event-has-time">Uhrzeit</label>
@@ -686,6 +699,7 @@
      BOTTOM SHEET: EVENT DETAIL
 ══════════════════════════════════════════ -->
 <div id="sheet-event-detail" class="bottom-sheet hidden">
+  <div class="detail-bg hidden" id="detail-bg" aria-hidden="true"></div>
   <div class="sheet-handle"></div>
   <div class="sheet-header">
     <button class="btn-text" onclick="App.closeSheet('sheet-event-detail')">Schließen</button>
