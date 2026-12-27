@@ -1955,7 +1955,7 @@ function handleMemberPhotoInput(evt) {
     const imgEl = new Image();
     imgEl.onload = () => {
       const canvas = document.createElement('canvas');
-      const MAX = 150;
+      const MAX = 300;   // v48: vorher 150 — schärfer als Detail-Hintergrund
       const size = Math.min(imgEl.width, imgEl.height);
       const sx = (imgEl.width - size) / 2;
       const sy = (imgEl.height - size) / 2;
