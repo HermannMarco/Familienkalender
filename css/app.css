@@ -1367,14 +1367,45 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
           mask-image: linear-gradient(to right, transparent 0%, #000 14%, #000 86%, transparent 100%);
 }
 :root[data-theme="dark"] .detail-bg { opacity: .6; }
-/* Lesbarkeit über dem klareren Bild */
+/* Lesbarkeit: Milchglas-Pillen hinter jeder Textzeile — Bild bleibt zwischen
+   den Zeilen und an den Seiten sichtbar. */
+#sheet-event-detail.has-detail-bg {
+  --glass-bg: rgba(255,255,255,.78);
+}
+:root[data-theme="dark"] #sheet-event-detail.has-detail-bg {
+  --glass-bg: rgba(26,26,46,.78);
+}
 #sheet-event-detail.has-detail-bg .detail-title,
 #sheet-event-detail.has-detail-bg .detail-meta-row,
 #sheet-event-detail.has-detail-bg .detail-members-label,
-#sheet-event-detail.has-detail-bg .sheet-header {
-  text-shadow: 0 0 4px var(--surface), 0 0 10px var(--surface), 0 0 18px var(--surface);
+#sheet-event-detail.has-detail-bg .sheet-header .btn-text,
+#sheet-event-detail.has-detail-bg .sheet-header h3,
+#sheet-event-detail.has-detail-bg .sheet-header .icon-btn-sm {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(8px) saturate(1.2);
+          backdrop-filter: blur(8px) saturate(1.2);
+  box-shadow: 0 1px 6px rgba(0,0,0,.08);
+  color: var(--text);
 }
-#sheet-event-detail.has-detail-bg .detail-meta-row { color: var(--text); font-weight: 500; }
+#sheet-event-detail.has-detail-bg .detail-title {
+  width: fit-content; max-width: 100%;
+  padding: 4px 12px; border-radius: 12px;
+}
+#sheet-event-detail.has-detail-bg .detail-meta-row {
+  width: fit-content; max-width: 100%;
+  padding: 5px 12px; border-radius: 14px;   /* nicht 999px: lange Orte brechen zweizeilig um */
+  font-weight: 500;
+}
+#sheet-event-detail.has-detail-bg .detail-members-label {
+  display: inline-block;
+  padding: 3px 10px; border-radius: 999px;
+}
+#sheet-event-detail.has-detail-bg .sheet-header .btn-text,
+#sheet-event-detail.has-detail-bg .sheet-header h3 {
+  padding: 5px 12px; border-radius: 999px;
+}
+#sheet-event-detail.has-detail-bg .sheet-header .icon-btn-sm { border-radius: 999px; }
+#sheet-event-detail.has-detail-bg .sheet-header .icon-btn-sm.danger { color: var(--danger); }
 
 /* ── Pt 18: Dark Mode ───────────────────────── */
 :root[data-theme="dark"] {
