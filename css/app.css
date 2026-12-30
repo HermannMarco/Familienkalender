@@ -1370,10 +1370,10 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 /* Lesbarkeit: Milchglas-Pillen hinter jeder Textzeile — Bild bleibt zwischen
    den Zeilen und an den Seiten sichtbar. */
 #sheet-event-detail.has-detail-bg {
-  --glass-bg: rgba(255,255,255,.78);
+  --glass-bg: rgba(255,255,255,.55);
 }
 :root[data-theme="dark"] #sheet-event-detail.has-detail-bg {
-  --glass-bg: rgba(26,26,46,.78);
+  --glass-bg: rgba(26,26,46,.55);
 }
 #sheet-event-detail.has-detail-bg .detail-title,
 #sheet-event-detail.has-detail-bg .detail-meta-row,
@@ -1382,8 +1382,8 @@ button { cursor: pointer; font-family: inherit; border: none; background: none; 
 #sheet-event-detail.has-detail-bg .sheet-header h3,
 #sheet-event-detail.has-detail-bg .sheet-header .icon-btn-sm {
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(8px) saturate(1.2);
-          backdrop-filter: blur(8px) saturate(1.2);
+  -webkit-backdrop-filter: blur(4px) saturate(1.2);
+          backdrop-filter: blur(4px) saturate(1.2);
   box-shadow: 0 1px 6px rgba(0,0,0,.08);
   color: var(--text);
 }
