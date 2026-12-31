@@ -1079,6 +1079,27 @@ function renderPersonFilter() {
     if (!el) return;
     el.innerHTML = html;
     el.classList.remove('hidden');
+    // #8: Scroll-Position merken (Listener nur einmal) + nach Re-Render wiederherstellen
+    if (!el.dataset.scrollTracked) {
+      el.dataset.scrollTracked = '1';
+      el.addEventListener('scroll', () => {
+        if (el.offsetParent !== null) personFilterScroll[id] = el.scrollLeft;
+      }, { passive: true });
+    }
+  });
+  restorePersonFilterScroll();
+}
+
+// #8: Scroll-Position der Personenfilter-Leisten (pro Leiste). Bei display:none
+// (anderer Tab / Landscape eingeklappt) geht sie im Browser verloren → beim
+// Wieder-Einblenden aus diesem Speicher zurückschreiben.
+const personFilterScroll = {};
+function restorePersonFilterScroll() {
+  ['person-filter-bar','person-filter-bar-todos'].forEach(id => {
+    const el = document.getElementById(id);
+    const x = personFilterScroll[id];
+    if (!el || !x || el.offsetParent === null) return;
+    el.scrollLeft = x;
   });
 }
 
@@ -3361,6 +3382,7 @@ function setView(view) {
 // ist die Klasse inert. Chevron im Header dreht sich je nach Zustand.
 function toggleLandscapeNav() {
   document.body.classList.toggle('ls-nav-collapsed');
+  restorePersonFilterScroll(); // #8
 }
 
 function setTab(tab) {
@@ -3384,6 +3406,7 @@ function setTab(tab) {
   else if (tab === 'todos') renderTodos();
   else if (tab === 'geburtstage') renderBirthdays();
   else if (tab === 'einstellungen') renderSettings();
+  restorePersonFilterScroll(); // #8
 }
 
 function navigatePrev() {
