@@ -3433,6 +3433,21 @@ function navigateNext() {
   renderCalendar();
 }
 
+// Letzte Ansicht merken: nur bewusste Klicks auf die Tag/Woche/Monat-Buttons
+// (App.setView) werden gespeichert — goToDay (Wochenkopf) und Push-Öffnen nicht.
+const LAST_VIEW_KEY = 'lastCalendarView';
+const VALID_VIEWS = ['tag', 'woche', 'monat'];
+function selectView(view) {
+  try { localStorage.setItem(LAST_VIEW_KEY, view); } catch (e) {}
+  setView(view);
+}
+function getSavedView() {
+  try {
+    const v = localStorage.getItem(LAST_VIEW_KEY);
+    return VALID_VIEWS.includes(v) ? v : null;
+  } catch (e) { return null; }
+}
+
 function goToToday() {
   state.currentDate = new Date();
   renderCalendar();
@@ -4102,8 +4117,12 @@ function startApp(familyId) {
   subscribeFamily(familyId);
   subscribeEvents(familyId);
   recordLastSeen();
+  // Zuletzt gewählte Ansicht wiederherstellen (setView rendert selbst) —
+  // außer ein Push-Link hat schon auf 'tag' umgestellt
+  const savedView = getSavedView();
+  if (savedView && state.currentView === 'monat' && !state.pendingOpenEvent) setView(savedView);
+  else setView(state.currentView);
   renderHeaderTitle();
-  renderCalendar();
 }
 
 // ════════════════════════════════════════════════════════════════
@@ -4340,9 +4359,8 @@ function openEventFromUrl(eventId, dateStr, familyId) {
   const d = parseDate(target);
   if (d) {
     state.currentDate = d;
-    state.currentView = 'tag';
     state.currentTab = 'kalender';
-    renderCalendar();
+    setView('tag'); // schaltet auch die sichtbare Ansicht um (wird NICHT als letzte Ansicht gemerkt)
     setTab('kalender');
   }
   setTimeout(() => openEventDetail(eventId, target), 100);
@@ -4645,7 +4663,7 @@ async function confirmCopyEvent() {
 const App = {
   showSetupChoice, showSetupCreate, showSetupJoin,
   createFamily, joinFamily,
-  setView, setTab, toggleLandscapeNav,
+  setView: selectView, setTab, toggleLandscapeNav,
   navigatePrev, navigateNext, goToToday, goToDay,
   selectDay, closeDayPanel,
   openAddEvent, openAddForCurrentTab, openAddEventForCurrentDay, openEditEvent, saveEvent,
